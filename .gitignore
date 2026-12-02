@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.joblib
+*.log
+nohup.out
+.vscode/
+*.Zone.Identifier
