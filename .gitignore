@@ -1,8 +1,23 @@
+# Environnement virtuel
 venv/
+.venv/
+# Données volumineuses
+*.csv
+data/
+# Modèles générés
+*.joblib
+*.pkl
+mlruns/
+# Configuration sensible
+.env
+*.pem
+*.key
+secrets*
+ngrok.yml
+# Cache et logs
 __pycache__/
 *.pyc
 .pytest_cache/
-*.joblib
 *.log
 nohup.out
 .vscode/

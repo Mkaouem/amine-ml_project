@@ -8,6 +8,7 @@ Usage:
 """
 
 import argparse
+import os
 
 # subprocess only runs fixed dev-tool commands (no shell, no user input)
 import subprocess  # nosec B404
@@ -26,7 +27,12 @@ from main import (
 )
 
 # Only these files are formatted / checked / scanned (keeps the steps fast)
-PROJECT_FILES = ["model_pipeline.py", "main.py", "pipeline_prefect.py"]
+PROJECT_FILES = [
+    "model_pipeline.py",
+    "main.py",
+    "pipeline_prefect.py",
+    "webhook.py",
+]
 TEST_DIR = "tests"
 
 
@@ -42,6 +48,21 @@ def run_command(command):
 
 
 # ---------------------------------------------------------------- code tasks
+@task(name="Fetch project (git pull)")
+def fetch_project():
+    """Get the latest version of the project from the remote Git repository."""
+    logger = get_run_logger()
+    if not os.path.isdir(".git"):
+        logger.warning(
+            "Not a Git repository: clone the project first with "
+            "'git clone <repo URL>', then run the pipeline from that folder"
+        )
+        return
+    code = run_command(["git", "pull", "--ff-only"])
+    if code != 0:
+        logger.warning("git pull failed: continuing with the local version")
+
+
 @task(name="Install dependencies", retries=1)
 def install_dependencies():
     code = run_command(
@@ -110,7 +131,8 @@ def evaluate_model_task(model, x_test, y_test):
 # --------------------------------------------------------------------- flows
 @flow(name="code", log_prints=True)
 def code_flow():
-    """Install dependencies, then format, lint, scan and test the code."""
+    """Fetch the project, install dependencies, then format, lint, scan, test."""
+    fetch_project()
     install_dependencies()
     format_code()
     check_quality()

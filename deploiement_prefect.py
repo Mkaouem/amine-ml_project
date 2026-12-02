@@ -7,7 +7,7 @@ This script is the "worker": keep it running so scheduled runs execute.
 from prefect import serve
 from prefect.client.schemas.schedules import CronSchedule
 
-from pipeline_prefect import all_flow, train_flow, evaluate_flow
+from pipeline_prefect import all_flow, train_flow, evaluate_flow, code_flow
 
 TIMEZONE = "Africa/Casablanca"
 
@@ -25,4 +25,7 @@ if __name__ == "__main__":
     # Evaluate only when triggered manually (no schedule)
     evaluate_deployment = evaluate_flow.to_deployment(name="ml-pipeline-evaluate")
 
-    serve(all_deployment, train_deployment, evaluate_deployment)
+    # Started by the GitHub webhook on every push (webhook.py), or manually
+    code_deployment = code_flow.to_deployment(name="ml-pipeline-code")
+
+    serve(all_deployment, train_deployment, evaluate_deployment, code_deployment)
