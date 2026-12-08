@@ -1,10 +1,11 @@
-"""Prefect pipeline for the ML project (Atelier 3).
+"""Prefect pipeline for the ML project (Ateliers 3 and 4).
 
 Usage:
     python pipeline_prefect.py --flow all
     python pipeline_prefect.py --flow train        (or: --flow entrainement)
     python pipeline_prefect.py --flow evaluate
     python pipeline_prefect.py --flow code
+    python pipeline_prefect.py --flow api          (starts the FastAPI service)
 """
 
 import argparse
@@ -32,8 +33,16 @@ PROJECT_FILES = [
     "main.py",
     "pipeline_prefect.py",
     "webhook.py",
+    "app.py",
 ]
 TEST_DIR = "tests"
+
+# API server settings (Atelier 4).
+# 0.0.0.0 = listen on every network interface, so the Windows browser can reach
+# the API running inside WSL. Acceptable for local development only: on a
+# shared network, use 127.0.0.1 or put the API behind a firewall / proxy.
+API_HOST = "0.0.0.0"  # nosec B104
+API_PORT = "8000"
 
 
 def run_command(command):
@@ -128,6 +137,26 @@ def evaluate_model_task(model, x_test, y_test):
     return evaluate_model(model, x_test, y_test)
 
 
+# ------------------------------------------------------------------ API task
+@task(name="Run API (uvicorn)")
+def run_api():
+    """Start the FastAPI server. It runs until stopped with Ctrl+C."""
+    command = [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "app:app",
+        "--reload",
+        "--host",
+        API_HOST,
+        "--port",
+        API_PORT,
+    ]
+    get_run_logger().info("Starting API: http://127.0.0.1:%s/docs", API_PORT)
+    # No capture: uvicorn's logs are shown live in the terminal
+    subprocess.run(command, check=True)  # nosec B603
+
+
 # --------------------------------------------------------------------- flows
 @flow(name="code", log_prints=True)
 def code_flow():
@@ -166,12 +195,19 @@ def all_flow():
     return evaluate_model_task(model, x_test, y_test)
 
 
+@flow(name="api", log_prints=True)
+def api_flow():
+    """Start the prediction API (stays running until Ctrl+C)."""
+    run_api()
+
+
 FLOWS = {
     "all": all_flow,
     "train": train_flow,
     "entrainement": train_flow,
     "evaluate": evaluate_flow,
     "code": code_flow,
+    "api": api_flow,
 }
 
 

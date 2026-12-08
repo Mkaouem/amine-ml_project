@@ -26,6 +26,9 @@ CATEGORICAL_COLS = [
 # Identifier columns: no predictive value
 DROP_COLS = ["student_id"]
 
+# Encoders + medians + column order + scaler, saved by prepare_data()
+PREPROCESSOR_PATH = "preprocessor.joblib"
+
 
 def prepare_data(data_path=DATA_PATH, target=TARGET):
     """Load the CSV, clean/encode it, split 80/20 and scale the features.
@@ -46,9 +49,17 @@ def prepare_data(data_path=DATA_PATH, target=TARGET):
     # Missing AI tool = the student uses no AI tool
     X["primary_ai_tools_used"] = X["primary_ai_tools_used"].fillna("None")
 
-    # Encode every text column (e.g. Male/Female -> 0/1)
+    # One complete raw row, kept as an example request for the API (Atelier 4)
+    example = {
+        k: (v.item() if hasattr(v, "item") else v)
+        for k, v in X.dropna().iloc[0].items()
+    }
+
+    # Encode every text column (e.g. Male/Female -> 0/1), keeping each encoder
+    encoders = {}
     for col in CATEGORICAL_COLS:
-        X[col] = LabelEncoder().fit_transform(X[col].astype(str))
+        encoders[col] = LabelEncoder()
+        X[col] = encoders[col].fit_transform(X[col].astype(str))
 
     # 80% train / 20% test (stratify keeps the same 0/1 ratio in both sets)
     x_train, x_test, y_train, y_test = train_test_split(
@@ -68,11 +79,22 @@ def prepare_data(data_path=DATA_PATH, target=TARGET):
     # Save the scaler for later use
     joblib.dump(scaler, "scaler.joblib")
 
+    # Save everything needed to transform ONE new observation the same way
+    # (used by predict_one() and the FastAPI service)
+    preprocessor = {
+        "columns": list(X.columns),
+        "encoders": encoders,
+        "medians": medians,
+        "scaler": scaler,
+        "example": example,
+    }
+    joblib.dump(preprocessor, PREPROCESSOR_PATH)
+
     return x_train_scaled, x_test_scaled, y_train, y_test
 
 
 def train_model(x_train, y_train):
-    """Train a RandomForest with 100 trees (random_state=1 for reproducibility)."""
+    """Train a RandomForest (balanced classes, leaves of 10+ samples)."""
     model = RandomForestClassifier(
         n_estimators=100,
         random_state=1,
@@ -110,3 +132,37 @@ def predict(features, model_path="model.joblib"):
     model = joblib.load(model_path)
     prediction = model.predict(features)
     return prediction
+
+
+def load_preprocessor(preprocessor_path=PREPROCESSOR_PATH):
+    """Load the encoders, medians, column order and scaler saved by prepare_data()."""
+    return joblib.load(preprocessor_path)
+
+
+def predict_one(model, features, preprocessor):
+    """Predict for ONE raw observation (a dict: column name -> value).
+
+    Applies exactly the same transformations as prepare_data():
+    missing AI tool -> "None", text -> numbers, missing numbers -> train
+    median, same column order, same scaler.
+    Returns (prediction, probability of class 1).
+    Raises ValueError if a text value was never seen during training.
+    """
+    row = pd.DataFrame([features])
+
+    row["primary_ai_tools_used"] = row["primary_ai_tools_used"].fillna("None")
+
+    for col, encoder in preprocessor["encoders"].items():
+        value = str(row.at[0, col])
+        if value not in encoder.classes_:
+            allowed = ", ".join(encoder.classes_)
+            raise ValueError(f"Unknown value '{value}' for {col}. Allowed: {allowed}")
+        row[col] = encoder.transform([value])
+
+    row = row[preprocessor["columns"]].astype(float)
+    row = row.fillna(preprocessor["medians"])
+    row_scaled = preprocessor["scaler"].transform(row)
+
+    prediction = int(model.predict(row_scaled)[0])
+    probability = float(model.predict_proba(row_scaled)[0][1])
+    return prediction, probability
