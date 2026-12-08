@@ -1,4 +1,4 @@
-"""Prefect pipeline for the ML project (Ateliers 3 and 4).
+"""Prefect pipeline for the ML project (Ateliers 3, 4 and 4 bis).
 
 Usage:
     python pipeline_prefect.py --flow all
@@ -6,6 +6,7 @@ Usage:
     python pipeline_prefect.py --flow evaluate
     python pipeline_prefect.py --flow code
     python pipeline_prefect.py --flow api          (starts the FastAPI service)
+    python pipeline_prefect.py --flow ui           (starts the Streamlit page)
 """
 
 import argparse
@@ -34,6 +35,7 @@ PROJECT_FILES = [
     "pipeline_prefect.py",
     "webhook.py",
     "app.py",
+    "streamlit_app.py",
 ]
 TEST_DIR = "tests"
 
@@ -43,6 +45,9 @@ TEST_DIR = "tests"
 # shared network, use 127.0.0.1 or put the API behind a firewall / proxy.
 API_HOST = "0.0.0.0"  # nosec B104
 API_PORT = "8000"
+
+# Streamlit web page settings (Atelier 4 bis)
+UI_PORT = "8501"
 
 
 def run_command(command):
@@ -157,6 +162,25 @@ def run_api():
     subprocess.run(command, check=True)  # nosec B603
 
 
+# ------------------------------------------------------------------- UI task
+@task(name="Run web UI (streamlit)")
+def run_ui():
+    """Start the Streamlit page. It runs until stopped with Ctrl+C."""
+    command = [
+        sys.executable,
+        "-m",
+        "streamlit",
+        "run",
+        "streamlit_app.py",
+        "--server.port",
+        UI_PORT,
+        "--server.headless",
+        "true",
+    ]
+    get_run_logger().info("Starting web UI: http://localhost:%s", UI_PORT)
+    subprocess.run(command, check=True)  # nosec B603
+
+
 # --------------------------------------------------------------------- flows
 @flow(name="code", log_prints=True)
 def code_flow():
@@ -201,6 +225,12 @@ def api_flow():
     run_api()
 
 
+@flow(name="ui", log_prints=True)
+def ui_flow():
+    """Start the Streamlit web page (stays running until Ctrl+C)."""
+    run_ui()
+
+
 FLOWS = {
     "all": all_flow,
     "train": train_flow,
@@ -208,6 +238,7 @@ FLOWS = {
     "evaluate": evaluate_flow,
     "code": code_flow,
     "api": api_flow,
+    "ui": ui_flow,
 }
 
 

@@ -55,6 +55,13 @@ def prepare_data(data_path=DATA_PATH, target=TARGET):
         for k, v in X.dropna().iloc[0].items()
     }
 
+    # Min / max of each numeric column: realistic bounds for the web form (4 bis)
+    ranges = {
+        col: (X[col].min().item(), X[col].max().item())
+        for col in X.columns
+        if col not in CATEGORICAL_COLS
+    }
+
     # Encode every text column (e.g. Male/Female -> 0/1), keeping each encoder
     encoders = {}
     for col in CATEGORICAL_COLS:
@@ -87,6 +94,7 @@ def prepare_data(data_path=DATA_PATH, target=TARGET):
         "medians": medians,
         "scaler": scaler,
         "example": example,
+        "ranges": ranges,
     }
     joblib.dump(preprocessor, PREPROCESSOR_PATH)
 

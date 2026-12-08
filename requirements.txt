@@ -13,3 +13,5 @@ flake8
 bandit
 pytest
 watchfiles==0.24.0
+streamlit==1.40.1
+requests==2.32.4

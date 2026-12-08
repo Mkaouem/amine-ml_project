@@ -81,6 +81,34 @@ def health():
     return {"status": "ok", "model_loaded": model is not None}
 
 
+@app.get("/options")
+def options():
+    """Allowed values and realistic bounds of each feature (used by the web form).
+
+    Text features: the values seen during training (the only ones the model knows).
+    Numeric features: min / max of the dataset, train median as default value.
+    """
+    if "ranges" not in preprocessor:
+        raise HTTPException(
+            status_code=503,
+            detail="Old preprocessor.joblib: run 'python pipeline_prefect.py "
+            "--flow train' again",
+        )
+    categorical = {
+        col: list(encoder.classes_) for col, encoder in preprocessor["encoders"].items()
+    }
+    numeric = {
+        col: {
+            "min": low,
+            "max": high,
+            "default": float(preprocessor["medians"][col]),
+            "integer": Student.model_fields[col].annotation is int,
+        }
+        for col, (low, high) in preprocessor["ranges"].items()
+    }
+    return {"categorical": categorical, "numeric": numeric}
+
+
 @app.post("/predict")
 def predict_route(student: Student = Body(..., openapi_examples=EXAMPLES)):
     """Return the prediction for one student."""
