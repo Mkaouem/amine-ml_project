@@ -1,4 +1,4 @@
-"""Prefect pipeline for the ML project (Ateliers 3, 4 and 4 bis).
+"""Prefect pipeline for the ML project (Ateliers 3, 4, 4 bis and 5).
 
 Usage:
     python pipeline_prefect.py --flow all
@@ -7,6 +7,10 @@ Usage:
     python pipeline_prefect.py --flow code
     python pipeline_prefect.py --flow api          (starts the FastAPI service)
     python pipeline_prefect.py --flow ui           (starts the Streamlit page)
+    python pipeline_prefect.py --flow mlflow       (starts the MLflow server)
+
+Hyperparameters (Atelier 5, to compare several MLflow runs):
+    python pipeline_prefect.py --flow train --n-estimators 200 --min-samples-leaf 5
 """
 
 import argparse
@@ -27,6 +31,7 @@ from main import (
     save_model,
     load_model,
 )
+from model_pipeline import MIN_SAMPLES_LEAF, N_ESTIMATORS
 
 # Only these files are formatted / checked / scanned (keeps the steps fast)
 PROJECT_FILES = [
@@ -48,6 +53,10 @@ API_PORT = "8000"
 
 # Streamlit web page settings (Atelier 4 bis)
 UI_PORT = "8501"
+
+# MLflow Tracking Server settings (Atelier 5): SQLite database for the registry
+MLFLOW_PORT = "5000"
+MLFLOW_BACKEND = "sqlite:///mlflow.db"
 
 
 def run_command(command):
@@ -123,8 +132,14 @@ def prepare_data_task():
 
 
 @task(name="Train model")
-def train_model_task(x_train, y_train):
-    return train_model(x_train, y_train)
+def train_model_task(x_train, y_train, n_estimators, min_samples_leaf):
+    """Train and open the MLflow run. Returns (model, run_id)."""
+    return train_model(
+        x_train,
+        y_train,
+        n_estimators=n_estimators,
+        min_samples_leaf=min_samples_leaf,
+    )
 
 
 @task(name="Save model")
@@ -138,8 +153,9 @@ def load_model_task():
 
 
 @task(name="Evaluate model")
-def evaluate_model_task(model, x_test, y_test):
-    return evaluate_model(model, x_test, y_test)
+def evaluate_model_task(model, x_test, y_test, run_id=None):
+    """Compute the metrics; with run_id they are logged in the training run."""
+    return evaluate_model(model, x_test, y_test, run_id=run_id)
 
 
 # ------------------------------------------------------------------ API task
@@ -181,6 +197,26 @@ def run_ui():
     subprocess.run(command, check=True)  # nosec B603
 
 
+# --------------------------------------------------------------- MLflow task
+@task(name="Run MLflow server")
+def run_mlflow():
+    """Start the MLflow Tracking Server. It runs until stopped with Ctrl+C."""
+    command = [
+        sys.executable,
+        "-m",
+        "mlflow",
+        "server",
+        "--backend-store-uri",
+        MLFLOW_BACKEND,
+        "--host",
+        API_HOST,
+        "--port",
+        MLFLOW_PORT,
+    ]
+    get_run_logger().info("Starting MLflow: http://127.0.0.1:%s", MLFLOW_PORT)
+    subprocess.run(command, check=True)  # nosec B603
+
+
 # --------------------------------------------------------------------- flows
 @flow(name="code", log_prints=True)
 def code_flow():
@@ -194,11 +230,12 @@ def code_flow():
 
 
 @flow(name="train", log_prints=True)
-def train_flow():
-    """Prepare the data, train the model and save it."""
+def train_flow(n_estimators=N_ESTIMATORS, min_samples_leaf=MIN_SAMPLES_LEAF):
+    """Prepare, train, save, then evaluate: one complete MLflow run."""
     x_train, x_test, y_train, y_test = prepare_data_task()
-    model = train_model_task(x_train, y_train)
+    model, run_id = train_model_task(x_train, y_train, n_estimators, min_samples_leaf)
     save_model_task(model)
+    return evaluate_model_task(model, x_test, y_test, run_id=run_id)
 
 
 @flow(name="evaluate", log_prints=True)
@@ -210,13 +247,13 @@ def evaluate_flow():
 
 
 @flow(name="all", log_prints=True)
-def all_flow():
-    """Code checks, then prepare -> train -> save -> evaluate."""
+def all_flow(n_estimators=N_ESTIMATORS, min_samples_leaf=MIN_SAMPLES_LEAF):
+    """Code checks, then prepare -> train -> save -> evaluate (tracked in MLflow)."""
     code_flow()
     x_train, x_test, y_train, y_test = prepare_data_task()
-    model = train_model_task(x_train, y_train)
+    model, run_id = train_model_task(x_train, y_train, n_estimators, min_samples_leaf)
     save_model_task(model)
-    return evaluate_model_task(model, x_test, y_test)
+    return evaluate_model_task(model, x_test, y_test, run_id=run_id)
 
 
 @flow(name="api", log_prints=True)
@@ -231,6 +268,12 @@ def ui_flow():
     run_ui()
 
 
+@flow(name="mlflow", log_prints=True)
+def mlflow_flow():
+    """Start the MLflow Tracking Server (stays running until Ctrl+C)."""
+    run_mlflow()
+
+
 FLOWS = {
     "all": all_flow,
     "train": train_flow,
@@ -239,14 +282,25 @@ FLOWS = {
     "code": code_flow,
     "api": api_flow,
     "ui": ui_flow,
+    "mlflow": mlflow_flow,
 }
+
+# Flows that train a model accept the hyperparameters
+TRAINING_FLOWS = ("all", "train", "entrainement")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Run a Prefect flow")
     parser.add_argument("--flow", choices=FLOWS.keys(), default="all")
+    parser.add_argument("--n-estimators", type=int, default=N_ESTIMATORS)
+    parser.add_argument("--min-samples-leaf", type=int, default=MIN_SAMPLES_LEAF)
     args = parser.parse_args()
-    FLOWS[args.flow]()
+    if args.flow in TRAINING_FLOWS:
+        FLOWS[args.flow](
+            n_estimators=args.n_estimators, min_samples_leaf=args.min_samples_leaf
+        )
+    else:
+        FLOWS[args.flow]()
 
 
 if __name__ == "__main__":

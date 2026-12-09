@@ -20,7 +20,7 @@ from model_pipeline import (
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Churn ML pipeline")
+    parser = argparse.ArgumentParser(description="ML pipeline")
     parser.add_argument("--prepare", action="store_true", help="Prepare the data")
     parser.add_argument("--train", action="store_true", help="Train the model")
     parser.add_argument("--evaluate", action="store_true", help="Evaluate the model")
@@ -42,9 +42,10 @@ def main():
 
     if args.train:
         x_train, x_test, y_train, y_test = prepare_data()
-        model = train_model(x_train, y_train)
+        model, run_id = train_model(x_train, y_train)
         save_model(model)
-        print("Model trained and saved.")
+        evaluate_model(model, x_test, y_test, run_id=run_id)
+        print(f"Model trained and saved (MLflow run {run_id}).")
 
     if args.evaluate:
         x_train, x_test, y_train, y_test = prepare_data()
@@ -58,9 +59,10 @@ def main():
 
     if args.save:
         x_train, x_test, y_train, y_test = prepare_data()
-        model = train_model(x_train, y_train)
+        model, run_id = train_model(x_train, y_train)
         save_model(model)
-        print("Model trained and saved.")
+        evaluate_model(model, x_test, y_test, run_id=run_id)
+        print(f"Model trained and saved (MLflow run {run_id}).")
 
     if args.load:
         load_model()
